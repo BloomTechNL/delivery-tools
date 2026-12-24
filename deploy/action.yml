@@ -1,0 +1,35 @@
+name: Deploy
+description: Deploy or check Azure App Services. Deploying needs a logged-in Azure CLI, for example through azure/login.
+
+inputs:
+  command:
+    description: One of deploy-to-shadow, deploy or check.
+    required: true
+  environment:
+    description: Environment as defined in the config file.
+    required: true
+  app-names:
+    description: Space-separated list of apps.
+    required: true
+  app-versions:
+    description: Space-separated versions, in the same order as app-names.
+    required: true
+  config:
+    description: Path of the config file, relative to the workspace.
+    default: deploy-config.json
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        APP_NAMES: ${{ inputs.app-names }}
+        APP_VERSIONS: ${{ inputs.app-versions }}
+        DEPLOY_CONFIG: ${{ inputs.config }}
+      # Run from our own src, so modules in the calling repository cannot shadow ours or the standard library.
+      # The config path is relative to the workspace, so make it absolute first.
+      run: |
+        DEPLOY_CONFIG="$(realpath "$DEPLOY_CONFIG")"
+        cd "$GITHUB_ACTION_PATH/../src" && python3 -m delivery_tools.deploy "$COMMAND"

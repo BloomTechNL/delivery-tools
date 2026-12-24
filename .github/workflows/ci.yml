@@ -42,3 +42,42 @@ jobs:
       - uses: ./notify-failure
         with:
           slack-webhook-url: ""
+
+  # Runs the real action against a local server that plays the deployed app. Only `check`, as deploying needs Azure.
+  deploy-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start a fake app
+        run: |
+          mkdir fake-app
+          echo ok > fake-app/health
+          echo 1.0.0 > fake-app/version
+          cat > fake-deploy-config.json <<'JSON'
+          {
+            "registry": "acme",
+            "shadow_slot": "shadow",
+            "environments": {
+              "test": {
+                "apps": {
+                  "web": {
+                    "service_name": "app-web",
+                    "resource_group": "rg-test",
+                    "image": "shop/web",
+                    "live_url": "http://127.0.0.1:8000"
+                  }
+                }
+              }
+            }
+          }
+          JSON
+          nohup python3 -m http.server 8000 --bind 127.0.0.1 --directory fake-app > /dev/null 2>&1 &
+      - uses: ./deploy
+        with:
+          command: check
+          environment: test
+          app-names: web
+          app-versions: 1.0.0
+          config: fake-deploy-config.json

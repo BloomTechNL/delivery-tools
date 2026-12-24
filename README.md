@@ -28,6 +28,67 @@ jobs:
 
 Problems while notifying are logged as warnings and do not fail the step.
 
+## deploy
+
+Deploys container images to Azure App Services, using a shadow slot that is swapped into the live slot:
+
+- `deploy-to-shadow` deploys to the shadow slots and waits until they are up.
+- `deploy` swaps the shadow slots into the live slots. An app without a shadow slot, or whose live slot is down, is deployed
+  straight to the live slot.
+- `check` only checks that the live slots are up and run the expected version.
+
+Apps that already run the expected version are skipped. Every app must answer 200 on `/health` and its version on `/version`.
+Deploying needs a logged-in Azure CLI.
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # waiting for a swap has no timeout of its own
+    permissions:
+      contents: read
+      id-token: write # log in to Azure
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: BloomTechNL/delivery-tools/deploy@v1
+        with:
+          command: deploy-to-shadow
+          environment: test
+          app-names: web api
+          app-versions: 1.4.0 2.1.3
+```
+
+The optional input `config` is the path of the config file in the workspace, by default `deploy-config.json`:
+
+```json
+{
+  "registry": "acme",
+  "shadow_slot": "shadow",
+  "environments": {
+    "test": {
+      "apps": {
+        "web": {
+          "service_name": "app-web-test",
+          "resource_group": "rg-test",
+          "image": "shop/web",
+          "live_url": "https://web.test.example.com",
+          "shadow_url": "https://web-shadow.test.example.com",
+          "start_timeout_seconds": 600
+        }
+      }
+    }
+  }
+}
+```
+
+`registry` is the name of the Azure container registry, without `.azurecr.io`. Leave out `shadow_url` for an app without a
+shadow slot. `start_timeout_seconds` is optional and defaults to 300.
+
 ## Versioning
 
 `v1` is a moving tag that covers all tools in this repository. After a backwards-compatible change has passed CI on `main`,
