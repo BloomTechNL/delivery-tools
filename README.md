@@ -21,12 +21,23 @@ jobs:
     steps:
       # ...
       - if: failure()
-        uses: BloomTechNL/delivery-tools/notify-failure@<commit sha>
+        uses: BloomTechNL/delivery-tools/notify-failure@v1
         with:
           slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
 ```
 
 Problems while notifying are logged as warnings and do not fail the step.
+
+## Versioning
+
+`v1` is a moving tag that covers all tools in this repository. After a backwards-compatible change has passed CI on `main`,
+move it to that commit:
+
+```bash
+git tag -f v1 && git push -f origin v1
+```
+
+A breaking change, such as a renamed input, gets a new major tag, and the old one stays where it is.
 
 ## Development
 
