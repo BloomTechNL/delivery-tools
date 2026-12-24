@@ -1,0 +1,29 @@
+[project]
+name = "delivery-tools"
+version = "0.1.0"
+description = "CI/CD tooling in Python, exposed through thin GitHub Actions"
+readme = "README.md"
+requires-python = ">=3.10"
+# Keep this empty if possible: the actions run on the runner's own python3, without installing anything.
+dependencies = []
+
+[dependency-groups]
+dev = ["mypy", "pytest", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src", "tests"]
+mypy_path = "src"
+strict = true
+
+[tool.ruff]
+line-length = 140
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
