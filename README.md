@@ -94,16 +94,15 @@ shadow slot. `start_timeout_seconds` is optional and defaults to 300.
 
 ## artifact-versions
 
-Computes a version per app: a hash of the files that end up in its image. The version only changes when the image would, so it
-can be used as image tag and as the expected version for `deploy`. Run it after building the apps:
+Computes a version for every app in its config file: a hash of the files that end up in the image of the app. The version only
+changes when the image would, so it can be used as image tag and as the expected version for `deploy`. Run it after building
+all apps:
 
 ```yaml
 steps:
   # ... check out and build
   - uses: BloomTechNL/delivery-tools/artifact-versions@v2
     id: artifacts
-    with:
-      app-names: web api # optional, by default all apps in the config file
   - run: docker build --target web --tag "shop/web:$VERSION" .
     env:
       VERSION: ${{ fromJSON(steps.artifacts.outputs.versions).web }}

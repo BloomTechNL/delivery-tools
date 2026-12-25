@@ -1,11 +1,10 @@
-"""Compute a content hash per app, to use as image tag and expected /version.
+"""Compute a content hash for every app in the config file, to use as image tag and expected /version.
 
 Usage: python3 -m delivery_tools.artifact_versions
 
 Which files end up in the image of each app is in a JSON config file. Build the apps first.
 
 Environment variables:
-  APP_NAMES                   space-separated list of apps, by default all apps in the config file
   ARTIFACT_VERSIONS_CONFIG    path of the config file, by default artifact-versions.json in the working directory
   GITHUB_WORKSPACE            directory that the paths in the config file are relative to, by default the working directory
   GITHUB_OUTPUT               file to write the output `versions` to, a JSON object of versions by app
@@ -44,18 +43,13 @@ def hash_files(root: Path, inputs: list[str]) -> str:
 def main() -> None:
     config_path = Path(os.environ.get("ARTIFACT_VERSIONS_CONFIG") or "artifact-versions.json")
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    available: dict[str, list[str]] = config["apps"]
+    apps: dict[str, list[str]] = config["apps"]
     common_inputs: list[str] = config.get("common_inputs", [])
-
-    apps = os.environ.get("APP_NAMES", "").split() or list(available)
-    unknown = [app for app in apps if app not in available]
-    if unknown:
-        raise ValueError(f"{config_path.name}: unknown app(s): {', '.join(unknown)} (has: {', '.join(available)})")
 
     root = Path(os.environ.get("GITHUB_WORKSPACE") or ".")
     versions = {}
-    for app in apps:
-        versions[app] = hash_files(root, available[app] + common_inputs)
+    for app, inputs in apps.items():
+        versions[app] = hash_files(root, inputs + common_inputs)
         print(f"{app}: {versions[app]}")
 
     output = os.environ.get("GITHUB_OUTPUT")

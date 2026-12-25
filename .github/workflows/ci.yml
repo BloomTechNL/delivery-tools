@@ -82,7 +82,6 @@ jobs:
       - uses: ./artifact-versions
         id: artifacts
         with:
-          app-names: web
           config: fake-artifact-versions.json
       - name: Check the version
         run: |

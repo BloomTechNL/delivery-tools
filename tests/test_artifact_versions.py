@@ -9,7 +9,7 @@ import pytest
 
 from delivery_tools import artifact_versions
 
-Run = Callable[..., dict[str, str]]
+Run = Callable[[], dict[str, str]]
 
 
 def write(path: Path, content: str) -> None:
@@ -31,10 +31,9 @@ def workspace(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def run(workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Run:
-    def run_tool(app_names: str = "") -> dict[str, str]:
+    def run_tool() -> dict[str, str]:
         output = tmp_path / "output"
         output.write_text("")
-        monkeypatch.setenv("APP_NAMES", app_names)
         monkeypatch.setenv("ARTIFACT_VERSIONS_CONFIG", str(workspace / "artifact-versions.json"))
         monkeypatch.setenv("GITHUB_WORKSPACE", str(workspace))
         monkeypatch.setenv("GITHUB_OUTPUT", str(output))
@@ -53,10 +52,10 @@ def test_hashes_the_sorted_paths_and_contents(run: Run) -> None:
 
     expected = f"{sha256('FROM scratch')} Dockerfile\n{sha256('js')} dist/web/assets/app.js\n{sha256('web')} dist/web/index.html\n"
 
-    assert run("web") == {"web": sha256(expected)}
+    assert run()["web"] == sha256(expected)
 
 
-def test_computes_all_apps_by_default(run: Run) -> None:
+def test_computes_all_apps(run: Run) -> None:
     assert list(run()) == ["web", "api"]
 
 
@@ -70,10 +69,10 @@ def test_only_changes_the_app_whose_files_change(run: Run, workspace: Path) -> N
 
 
 def test_changes_when_a_file_is_renamed(run: Run, workspace: Path) -> None:
-    before = run("web")
+    before = run()
     (workspace / "dist/web/index.html").rename(workspace / "dist/web/home.html")
 
-    assert run("web") != before
+    assert run()["web"] != before["web"]
 
 
 def test_changes_every_app_when_a_common_input_changes(run: Run, workspace: Path) -> None:
@@ -97,8 +96,3 @@ def test_refuses_a_missing_input(run: Run, workspace: Path) -> None:
 
     with pytest.raises(ValueError, match="Missing Dockerfile"):
         run()
-
-
-def test_refuses_an_unknown_app(run: Run) -> None:
-    with pytest.raises(ValueError, match=r"unknown app\(s\): nope \(has: web, api\)"):
-        run("web nope")
