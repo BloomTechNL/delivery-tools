@@ -1,0 +1,29 @@
+name: Artifact versions
+description: Compute a content hash per app, to use as image tag and expected version. Build the apps first.
+
+inputs:
+  app-names:
+    description: Space-separated list of apps. By default all apps in the config file.
+    default: ""
+  config:
+    description: Path of the config file, relative to the workspace.
+    default: artifact-versions.json
+
+outputs:
+  versions:
+    description: JSON object of versions by app.
+    value: ${{ steps.compute.outputs.versions }}
+
+runs:
+  using: composite
+  steps:
+    - id: compute
+      shell: bash
+      env:
+        APP_NAMES: ${{ inputs.app-names }}
+        ARTIFACT_VERSIONS_CONFIG: ${{ inputs.config }}
+      # Run from our own src, so modules in the calling repository cannot shadow ours or the standard library.
+      # The config path is relative to the workspace, so make it absolute first.
+      run: |
+        ARTIFACT_VERSIONS_CONFIG="$(realpath "$ARTIFACT_VERSIONS_CONFIG")"
+        cd "$GITHUB_ACTION_PATH/../src" && python3 -m delivery_tools.artifact_versions

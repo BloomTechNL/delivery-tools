@@ -67,9 +67,33 @@ jobs:
           app-versions: 1.0.0
           config: fake-deploy-config.json
 
+  # Runs the real action, to check that its output reaches the calling workflow.
+  artifact-versions-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create a fake build
+        run: |
+          mkdir -p dist/web
+          echo hello > dist/web/index.html
+          echo '{"apps": {"web": ["dist/web"]}}' > fake-artifact-versions.json
+      - uses: ./artifact-versions
+        id: artifacts
+        with:
+          app-names: web
+          config: fake-artifact-versions.json
+      - name: Check the version
+        run: |
+          expected="$(sha256sum dist/web/index.html | sed 's/  / /' | sha256sum | cut -d ' ' -f 1)"
+          test "$VERSION" = "$expected"
+        env:
+          VERSION: ${{ fromJSON(steps.artifacts.outputs.versions).web }}
+
   # Runs the real action against the real GitHub API. Without a webhook it only logs the message.
   notify-pipeline-action:
-    needs: [check, deploy-action]
+    needs: [check, deploy-action, artifact-versions-action]
     if: always()
     runs-on: ubuntu-latest
     permissions:
