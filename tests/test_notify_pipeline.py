@@ -13,10 +13,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from delivery_tools import notify_failure
+from delivery_tools import notify_pipeline
 
 JOBS_PATH = "/repos/acme/shop/actions/runs/42/attempts/1/jobs"
 ANNOTATIONS_PATH = "/repos/acme/shop/check-runs/7/annotations"
+PIPELINE_LINK = "<https://github.test/acme/shop/actions/runs/42|View pipeline>"
 
 
 @dataclass
@@ -85,7 +86,8 @@ def github_environment(services: FakeServices, monkeypatch: pytest.MonkeyPatch, 
         "GITHUB_REPOSITORY": "acme/shop",
         "GITHUB_RUN_ID": "42",
         "GITHUB_RUN_ATTEMPT": "1",
-        "GITHUB_JOB": "check",
+        "GITHUB_WORKFLOW": "CI",
+        "GITHUB_JOB": "notify",
         "GITHUB_ACTOR": "octocat",
         "GITHUB_SHA": "0123456789abcdef",
         "GITHUB_EVENT_PATH": str(event),
@@ -97,20 +99,26 @@ def github_environment(services: FakeServices, monkeypatch: pytest.MonkeyPatch, 
         monkeypatch.setenv(name, value)
 
 
-def a_job(**overrides: Any) -> dict[str, Any]:
+def a_job(name: str = "check", conclusion: str | None = "success", **overrides: Any) -> dict[str, Any]:
     return {
-        "id": 7,
-        "name": "check (24)",
-        "html_url": "https://github.test/job/7",
-        "runner_name": "runner-1",
-        "status": "in_progress",
-        "steps": [
-            {"name": "Install", "conclusion": "success"},
-            {"name": "Test", "conclusion": "failure"},
-            {"name": "Notify", "conclusion": None},
-        ],
+        "id": 1,
+        "name": name,
+        "html_url": f"https://github.test/job/{name}",
+        "runner_name": "runner-2",
+        "status": "completed" if conclusion else "in_progress",
+        "conclusion": conclusion,
+        "steps": [],
         **overrides,
     }
+
+
+def a_failed_job(**overrides: Any) -> dict[str, Any]:
+    steps = [{"name": "Install", "conclusion": "success"}, {"name": "Test", "conclusion": "failure"}]
+    return a_job(**{"id": 7, "name": "test", "conclusion": "failure", "steps": steps, **overrides})
+
+
+def the_notifying_job() -> dict[str, Any]:
+    return a_job(name="notify", conclusion=None, runner_name="runner-1")
 
 
 def a_failure(message: str, path: str = "", line: int | None = None) -> dict[str, Any]:
@@ -118,48 +126,81 @@ def a_failure(message: str, path: str = "", line: int | None = None) -> dict[str
 
 
 def sent_message(services: FakeServices) -> str:
-    assert notify_failure.main() == 0
+    assert notify_pipeline.main() == 0
     [message] = services.slack_messages
     return message
 
 
-def test_reports_job_commit_failed_step_and_annotations(services: FakeServices) -> None:
-    services.jobs = [a_job()]
-    services.annotations = [a_failure("Expected 1\n  to be 2", "src/cart.ts", 12)]
+def test_summarises_a_passed_pipeline(services: FakeServices) -> None:
+    services.jobs = [a_job("lint"), a_job("deploy", "skipped"), the_notifying_job()]
 
     assert sent_message(services) == (
-        ":red_circle: *check (24)* failed for <https://github.test/commit/abc|Add &lt;cart&gt; &amp; checkout> by octocat\n"
-        "Failed step: `Test`\n"
-        "```src/cart.ts:12: Expected 1 to be 2```\n"
-        "<https://github.test/job/7|View job log>"
+        ":large_green_circle: *CI* pipeline passed for <https://github.test/commit/abc|Add &lt;cart&gt; &amp; checkout> by octocat\n"
+        f"{PIPELINE_LINK}"
     )
     assert services.authorizations == {"Bearer test-token"}
 
 
+def test_summarises_a_failed_pipeline(services: FakeServices) -> None:
+    services.jobs = [a_job("lint"), a_failed_job(), a_job("deploy", "skipped"), the_notifying_job()]
+    services.annotations = [a_failure("Expected 1\n  to be 2", "src/cart.ts", 12)]
+
+    assert sent_message(services) == (
+        ":red_circle: *CI* pipeline failed for <https://github.test/commit/abc|Add &lt;cart&gt; &amp; checkout> by octocat\n"
+        ":x: <https://github.test/job/test|test> failed at `Test`\n"
+        "```src/cart.ts:12: Expected 1 to be 2```\n"
+        f"{PIPELINE_LINK}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("conclusions", "outcome"),
+    [
+        (["success", "timed_out"], ":red_circle: *CI* pipeline failed"),
+        (["cancelled", "failure", None], ":red_circle: *CI* pipeline failed"),
+        (["success", "cancelled"], ":no_entry_sign: *CI* pipeline was cancelled"),
+        (["success", None], ":hourglass_flowing_sand: *CI* pipeline is still running"),
+        (["success", "neutral"], ":large_green_circle: *CI* pipeline passed"),
+    ],
+)
+def test_derives_the_outcome_from_all_jobs(services: FakeServices, conclusions: list[str | None], outcome: str) -> None:
+    services.jobs = [a_job(f"job-{number}", conclusion) for number, conclusion in enumerate(conclusions)] + [the_notifying_job()]
+
+    assert sent_message(services).startswith(f"{outcome} for ")
+
+
+def test_lists_only_failed_jobs(services: FakeServices) -> None:
+    conclusions = ["success", "skipped", "cancelled", None, "timed_out"]
+    services.jobs = [a_job(f"job-{conclusion}", conclusion) for conclusion in conclusions] + [the_notifying_job()]
+
+    [_, *jobs, _] = sent_message(services).splitlines()
+
+    assert jobs == [":x: <https://github.test/job/job-timed_out|job-timed_out>"]
+
+
 def test_lists_all_failed_steps(services: FakeServices) -> None:
-    services.jobs = [a_job(steps=[{"name": "Lint", "conclusion": "failure"}, {"name": "Test", "conclusion": "failure"}])]
+    services.jobs = [a_failed_job(steps=[{"name": "Lint", "conclusion": "failure"}, {"name": "Test", "conclusion": "failure"}])]
 
-    assert "Failed steps: `Lint`, `Test`" in sent_message(services)
-
-
-def test_picks_the_job_in_progress_on_this_runner(services: FakeServices) -> None:
-    services.jobs = [
-        a_job(name="elsewhere", runner_name="runner-2"),
-        a_job(name="earlier on this runner", status="completed"),
-        a_job(name="current"),
-    ]
-
-    assert "*current* failed" in sent_message(services)
+    assert "failed at `Lint`, `Test`" in sent_message(services)
 
 
-def test_finds_the_job_beyond_the_first_page(services: FakeServices) -> None:
-    services.jobs = [a_job(runner_name="runner-2")] * 100 + [a_job(name="current")]
+def test_does_not_mistake_a_finished_job_on_the_same_runner_for_itself(services: FakeServices) -> None:
+    services.jobs = [a_failed_job(runner_name="runner-1")]
 
-    assert "*current* failed" in sent_message(services)
+    assert "|test> failed at `Test`" in sent_message(services)
+
+
+def test_includes_jobs_beyond_the_first_page(services: FakeServices) -> None:
+    services.jobs = [a_failed_job()] * 100 + [a_failed_job(name="last"), the_notifying_job()]
+
+    message = sent_message(services)
+
+    assert "*CI* pipeline failed" in message
+    assert "|last> failed at `Test`" in message
 
 
 def test_leaves_out_warnings_and_generic_exit_codes(services: FakeServices) -> None:
-    services.jobs = [a_job()]
+    services.jobs = [a_failed_job()]
     services.annotations = [
         {"annotation_level": "warning", "message": "Deprecated"},
         a_failure("Process completed with exit code 1.", ".github", 9),
@@ -170,25 +211,25 @@ def test_leaves_out_warnings_and_generic_exit_codes(services: FakeServices) -> N
 
 
 def test_shows_the_generic_exit_code_when_there_is_nothing_else(services: FakeServices) -> None:
-    services.jobs = [a_job()]
+    services.jobs = [a_failed_job()]
     services.annotations = [a_failure("Process completed with exit code 1.")]
 
     assert "```Process completed with exit code 1.```" in sent_message(services)
 
 
-def test_limits_the_number_of_annotations(services: FakeServices) -> None:
-    services.jobs = [a_job()]
+def test_limits_the_number_of_annotations_per_job(services: FakeServices) -> None:
+    services.jobs = [a_failed_job()]
     services.annotations = [a_failure(f"error {number}") for number in range(1, 11)]
 
     message = sent_message(services)
 
-    assert "error 8```" in message
-    assert "error 9" not in message
-    assert "_…and 2 more_" in message
+    assert "error 3```" in message
+    assert "error 4" not in message
+    assert "_…and 7 more_" in message
 
 
 def test_truncates_long_annotations(services: FakeServices) -> None:
-    services.jobs = [a_job()]
+    services.jobs = [a_failed_job()]
     services.annotations = [a_failure("x" * 301)]
 
     assert f"```{'x' * 299}…```" in sent_message(services)
@@ -197,54 +238,52 @@ def test_truncates_long_annotations(services: FakeServices) -> None:
 def test_mentions_the_attempt_on_a_retry(monkeypatch: pytest.MonkeyPatch, services: FakeServices) -> None:
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
 
-    assert sent_message(services).endswith("View job log> (attempt 2)")
+    assert sent_message(services).endswith("View pipeline> (attempt 2)")
 
 
 def test_falls_back_to_the_short_sha_without_a_head_commit(monkeypatch: pytest.MonkeyPatch, services: FakeServices, tmp_path: Path) -> None:
     event = tmp_path / "pull_request.json"
     event.write_text("{}")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
-    services.jobs = [a_job()]
+    services.jobs = [a_failed_job()]
 
-    assert "failed for 0123456 by octocat" in sent_message(services)
+    assert "*CI* pipeline failed for 0123456 by octocat" in sent_message(services)
 
 
-@pytest.mark.parametrize("broken", [True, False], ids=["api fails", "job not found"])
-def test_still_notifies_when_the_job_cannot_be_looked_up(services: FakeServices, broken: bool) -> None:
-    if broken:
-        services.broken_paths = {JOBS_PATH}
+def test_still_notifies_when_the_jobs_cannot_be_looked_up(services: FakeServices) -> None:
+    services.broken_paths = {JOBS_PATH}
 
     message = sent_message(services)
 
-    assert "*check* failed" in message
-    assert "<https://github.test/acme/shop/actions/runs/42|View job log>" in message
+    assert "*CI* pipeline has an unknown result" in message
+    assert PIPELINE_LINK in message
 
 
 def test_still_notifies_when_annotations_cannot_be_fetched(services: FakeServices) -> None:
-    services.jobs = [a_job()]
+    services.jobs = [a_failed_job()]
     services.broken_paths = {ANNOTATIONS_PATH}
 
-    assert "Failed step: `Test`" in sent_message(services)
+    assert "|test> failed at `Test`" in sent_message(services)
 
 
 def test_only_logs_the_message_without_a_webhook(
     monkeypatch: pytest.MonkeyPatch, services: FakeServices, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("SLACK_WEBHOOK_URL", "")
-    services.jobs = [a_job()]
+    services.jobs = [a_failed_job()]
 
-    assert notify_failure.main() == 0
+    assert notify_pipeline.main() == 0
 
     output = capsys.readouterr().out
-    assert "*check (24)* failed" in output
+    assert "*CI* pipeline failed" in output
     assert "::warning::SLACK_WEBHOOK_URL is not set" in output
     assert services.slack_messages == []
 
 
 def test_does_not_fail_when_slack_is_unavailable(services: FakeServices, capsys: pytest.CaptureFixture[str]) -> None:
-    services.jobs = [a_job()]
+    services.jobs = [a_failed_job()]
     services.broken_paths = {"/slack"}
 
-    assert notify_failure.main() == 0
+    assert notify_pipeline.main() == 0
 
     assert "::warning::Could not send Slack notification" in capsys.readouterr().out

@@ -5,26 +5,29 @@ through a thin layer for a specific platform, such as a GitHub action in a direc
 
 Tools use only the standard library, so an action can run them on the runner's `python3` (3.10+) without installing anything.
 
-## notify-failure
+## notify-pipeline
 
-Posts a Slack message about the job it runs in: the commit, the failed steps and their error annotations.
-Add it as the last step of a job:
+Posts a Slack message that summarises the pipeline (workflow run) it runs in: the outcome, the commit and the failed jobs, with
+their failed steps and error annotations. Add it once per workflow, as a last job that needs all other jobs:
 
 ```yaml
 jobs:
-  check:
+  # ...
+  notify:
+    needs: [check, deploy] # all other jobs
+    if: always() # or failure(), to only hear about failures
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      actions: read # find the failed steps
+      actions: read # find the jobs and their failed steps
       checks: read # read the error annotations
     steps:
-      # ...
-      - if: failure()
-        uses: BloomTechNL/delivery-tools/notify-failure@v1
+      - uses: BloomTechNL/delivery-tools/notify-pipeline@v2
         with:
           slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
 ```
+
+A job left out of `needs` may still be running when the message is sent, so its result can be missing. A failed job counts as a
+failure of the pipeline, even with `continue-on-error`.
 
 Problems while notifying are logged as warnings and do not fail the step.
 
@@ -55,7 +58,7 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - uses: BloomTechNL/delivery-tools/deploy@v1
+      - uses: BloomTechNL/delivery-tools/deploy@v2
         with:
           command: deploy-to-shadow
           environment: test
@@ -91,11 +94,11 @@ shadow slot. `start_timeout_seconds` is optional and defaults to 300.
 
 ## Versioning
 
-`v1` is a moving tag that covers all tools in this repository. After a backwards-compatible change has passed CI on `main`,
+`v2` is a moving tag that covers all tools in this repository. After a backwards-compatible change has passed CI on `main`,
 move it to that commit:
 
 ```bash
-git tag -f v1 && git push -f origin v1
+git tag -f v2 && git push -f origin v2
 ```
 
 A breaking change, such as a renamed input, gets a new major tag, and the old one stays where it is.

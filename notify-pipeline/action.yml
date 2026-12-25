@@ -1,5 +1,5 @@
-name: Notify failure
-description: Post a Slack message about the failing job this step runs in
+name: Notify pipeline
+description: Post a Slack message that summarises the pipeline this runs in
 
 inputs:
   slack-webhook-url:
@@ -17,4 +17,4 @@ runs:
         SLACK_WEBHOOK_URL: ${{ inputs.slack-webhook-url }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       # Run from our own src, so modules in the calling repository cannot shadow ours or the standard library.
-      run: cd "$GITHUB_ACTION_PATH/../src" && python3 -m delivery_tools.notify_failure
+      run: cd "$GITHUB_ACTION_PATH/../src" && python3 -m delivery_tools.notify_pipeline

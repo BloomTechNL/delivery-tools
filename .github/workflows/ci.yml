@@ -28,21 +28,6 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
 
-  # Runs the real action against the real GitHub API. Without a webhook it only logs the message.
-  notify-failure-action:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./notify-failure
-        with:
-          slack-webhook-url: ""
-
   # Runs the real action against a local server that plays the deployed app. Only `check`, as deploying needs Azure.
   deploy-action:
     runs-on: ubuntu-latest
@@ -81,3 +66,20 @@ jobs:
           app-names: web
           app-versions: 1.0.0
           config: fake-deploy-config.json
+
+  # Runs the real action against the real GitHub API. Without a webhook it only logs the message.
+  notify-pipeline-action:
+    needs: [check, deploy-action]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./notify-pipeline
+        with:
+          slack-webhook-url: ""
